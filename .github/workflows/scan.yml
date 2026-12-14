@@ -1,0 +1,12 @@
+name: BTC 13-SELL 15m Auto Scan
+on:
+  schedule:
+    - cron: '1,16,31,46 * * * *'
+  workflow_dispatch:
+
+jobs:
+  trigger-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Render BTC Scanner
+        run: curl -fsS --max-time 60 "${{ secrets.CRON_URL }}"
