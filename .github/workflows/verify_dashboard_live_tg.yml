@@ -1,0 +1,63 @@
+name: Verify Live Render Dashboard V2 Photo
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test-photo:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call live Render /admin/dashboard-test (send real Telegram photo)
+        env:
+          CRON_URL: ${{ secrets.CRON_URL }}
+        run: |
+          python3 - << 'PYEOF'
+          import json, os, sys, urllib.parse, urllib.request
+
+          cron_url = os.environ.get('CRON_URL', '').strip()
+          if not cron_url:
+              print('ERROR: CRON_URL secret missing')
+              sys.exit(1)
+
+          parsed = urllib.parse.urlparse(cron_url)
+          qs = urllib.parse.parse_qs(parsed.query)
+          secret = (qs.get('secret') or [''])[0].strip()
+          base = f'{parsed.scheme}://{parsed.netloc}'
+          if not secret:
+              print('ERROR: secret param not found in CRON_URL')
+              sys.exit(1)
+
+          def call_admin(path):
+              req = urllib.request.Request(
+                  f'{base}{path}',
+                  data=b'',
+                  headers={'X-Cron-Secret': secret},
+                  method='POST',
+              )
+              with urllib.request.urlopen(req, timeout=90) as resp:
+                  return resp.status, json.loads(resp.read().decode('utf-8'))
+
+          # 1. Run live real-data Dashboard V2 test + REAL Telegram sendPhoto (M15)
+          code, res = call_admin('/admin/dashboard-test?tf=15m&send_telegram=1')
+          print('DASHBOARD_TEST_HTTP:', code)
+          print('DASHBOARD_TEST_RESULT:', json.dumps(res, ensure_ascii=False))
+
+          tg = res.get('telegram_send') or {}
+          rss_after = res.get('rss_after_mb') or 0
+          dims = res.get('dims')
+          passed = bool(
+              code == 200
+              and res.get('ok') is True
+              and tg.get('ok') is True
+              and dims == [1080, 2640]
+              and (rss_after == 0 or rss_after < 400)
+          )
+
+          if passed:
+              c2, r2 = call_admin('/admin/dashboard?mode=on')
+              print('ACTIVATION_MODE_ON:', c2, json.dumps(r2, ensure_ascii=False))
+          else:
+              c2, r2 = call_admin('/admin/dashboard?mode=off')
+              print('ROLLBACK_MODE_OFF:', c2, json.dumps(r2, ensure_ascii=False))
+              sys.exit(2)
+          PYEOF
