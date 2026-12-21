@@ -1,0 +1,60 @@
+name: Independent BTC Bot Health Watchdog (35m / 2-M15 Guard)
+
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: btc-sell-external-watchdog
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  watchdog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Restore non-secret watchdog state from watchdog-state branch
+        run: |
+          if git ls-remote --exit-code --heads origin watchdog-state >/dev/null 2>&1; then
+            git fetch origin watchdog-state:watchdog-state
+            git show watchdog-state:watchdog_state.json > watchdog_state.json || true
+          fi
+
+      - name: Run Independent External Health Watchdog
+        env:
+          RENDER_HEALTH_URL: https://btc-sell-ai-bot.onrender.com/health
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          WATCHDOG_STATE_FILE: watchdog_state.json
+          WATCHDOG_MAX_NO_SCAN_MIN: "35"
+          WATCHDOG_MAX_MISSED_M15_BARS: "2"
+          WATCHDOG_ALERT_COOLDOWN_SEC: "21600"
+        run: python3 scripts/watchdog_render.py
+
+      - name: Persist non-secret watchdog state to watchdog-state branch
+        run: |
+          if [ ! -f watchdog_state.json ]; then
+            exit 0
+          fi
+          cp watchdog_state.json /tmp/watchdog_state.json
+          git config user.name "btc-sell-watchdog"
+          git config user.email "watchdog@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin watchdog-state >/dev/null 2>&1; then
+            git checkout watchdog-state
+          else
+            git checkout --orphan watchdog-state
+            git rm -rf . >/dev/null 2>&1 || true
+          fi
+          cp /tmp/watchdog_state.json watchdog_state.json
+          git add watchdog_state.json
+          if ! git diff --cached --quiet; then
+            git commit -m "watchdog: update non-secret health state"
+            git push origin watchdog-state
+          fi
